@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Numerics;
 using Dalamud.Bindings.ImGui;
+using Dalamud.Interface.Utility.Raii;
 using Dalamud.Interface.Windowing;
 using Singingway.Lyrics;
 
@@ -12,6 +13,13 @@ public sealed class LyricsWindow : Window, IDisposable
     private static readonly Vector4 SungColor = new(0.45f, 0.45f, 0.45f, 1f);
     private static readonly Vector4 ActiveColor = new(1f, 0.85f, 0.40f, 1f);
     private static readonly Vector4 UpcomingColor = new(0.72f, 0.72f, 0.72f, 1f);
+
+    // Locked = a clean, click-through karaoke overlay: no chrome, no background, fixed.
+    private const ImGuiWindowFlags LockedFlags =
+        ImGuiWindowFlags.NoTitleBar | ImGuiWindowFlags.NoResize | ImGuiWindowFlags.NoMove |
+        ImGuiWindowFlags.NoScrollbar | ImGuiWindowFlags.NoScrollWithMouse | ImGuiWindowFlags.NoCollapse |
+        ImGuiWindowFlags.NoBackground | ImGuiWindowFlags.NoNavFocus | ImGuiWindowFlags.NoFocusOnAppearing |
+        ImGuiWindowFlags.NoInputs;
 
     private readonly Plugin plugin;
 
@@ -29,16 +37,57 @@ public sealed class LyricsWindow : Window, IDisposable
 
     public void Dispose() { }
 
+    // Master switch: when the overlay is disabled in settings, skip drawing entirely.
+    public override bool DrawConditions() => plugin.Configuration.Enabled;
+
+    // Closing the window via its title-bar X is the same as disabling the overlay, so the
+    // checkbox and the command stay in sync. Guarded so the programmatic close that
+    // SetOverlayEnabled(false) triggers doesn't recurse.
+    public override void OnClose()
+    {
+        if (plugin.Configuration.Enabled)
+            plugin.SetOverlayEnabled(false);
+    }
+
+    public override void PreDraw()
+        => Flags = plugin.Configuration.Locked ? LockedFlags : ImGuiWindowFlags.None;
+
     public override void Draw()
     {
+        var locked = plugin.Configuration.Locked;
         var songId = plugin.BgmWatcher.CurrentSongId;
         var hasLyrics = plugin.Lyrics.TryGet(songId, out var song) && song.Lines.Count > 0;
+        var karaoke = hasLyrics && plugin.Clock.PositionMs is { } rawPos;
 
-        // Render karaoke only when we have lyrics AND an anchored playhead.
-        if (hasLyrics && plugin.Clock.PositionMs is { } rawPos)
-            DrawKaraoke(song, rawPos + plugin.Configuration.SyncOffsetMs);
-        else
+        // Unlocked: show a small control bar so the overlay can be positioned and managed.
+        if (!locked)
+            DrawControlBar();
+
+        if (karaoke)
+            DrawKaraoke(song, plugin.Clock.PositionMs!.Value + plugin.Configuration.SyncOffsetMs);
+        else if (!locked)
             DrawStatus();
+
+        // When locked with nothing to show, the window draws nothing (no chrome/background).
+    }
+
+    private void DrawControlBar()
+    {
+        if (ImGui.Button("Lock overlay"))
+        {
+            plugin.Configuration.Locked = true;
+            plugin.Configuration.Save();
+        }
+        ImGui.SameLine();
+        if (ImGui.Button("Settings"))
+            plugin.ToggleConfigUi();
+        ImGui.SameLine();
+        if (ImGui.Button("Reload"))
+            plugin.ReloadLyrics();
+        ImGui.SameLine();
+        if (ImGui.Button("Sync"))
+            plugin.ToggleSyncUi();
+        ImGui.Separator();
     }
 
     private void DrawKaraoke(SongLyrics song, long positionMs)
@@ -52,7 +101,7 @@ public sealed class LyricsWindow : Window, IDisposable
 
         var active = FindActiveLine(song.Lines, positionMs);
 
-        using var child = Dalamud.Interface.Utility.Raii.ImRaii.Child("##lyrics", Vector2.Zero, false);
+        using var child = ImRaii.Child("##lyrics", Vector2.Zero, false);
         if (!child.Success) return;
 
         var fontScale = Math.Clamp(plugin.Configuration.FontScale, 0.5f, 4f);
@@ -132,16 +181,6 @@ public sealed class LyricsWindow : Window, IDisposable
         ImGui.TextDisabled($"Lyrics loaded: {plugin.Lyrics.Count} song(s)");
         ImGui.TextWrapped("No lyrics for the current track. Author a file named <id>.lrc (or set " +
                           "[bgm:<id>]) in the lyrics folder, then Reload.");
-
-        ImGui.Spacing();
-        if (ImGui.Button("Settings"))
-            plugin.ToggleConfigUi();
-        ImGui.SameLine();
-        if (ImGui.Button("Reload lyrics"))
-            plugin.ReloadLyrics();
-        ImGui.SameLine();
-        if (ImGui.Button("Sync new lyrics"))
-            plugin.ToggleSyncUi();
     }
 
     private static string FormatMs(long ms)

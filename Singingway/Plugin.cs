@@ -57,6 +57,9 @@ public sealed class Plugin : IDalamudPlugin
         WindowSystem.AddWindow(LyricsWindow);
         WindowSystem.AddWindow(SyncEditorWindow);
 
+        // Keep the overlay's open state in lockstep with the Enabled setting from the start.
+        LyricsWindow.IsOpen = Configuration.Enabled;
+
         // Resolve the lyrics directory (user override, else a "lyrics" folder in the plugin
         // config dir), seed the bundled example on first run, then load.
         var lyricsDir = Configuration.LyricsDirectory;
@@ -73,7 +76,7 @@ public sealed class Plugin : IDalamudPlugin
 
         CommandManager.AddHandler(CommandName, new CommandInfo(OnCommand)
         {
-            HelpMessage = "Toggle the lyrics overlay. \"/lyrics config\" settings, \"/lyrics reload\" re-read files, \"/lyrics sync\" author lyrics.",
+            HelpMessage = "Toggle the lyrics overlay. Subcommands: config, reload, sync, lock.",
         });
 
         PluginInterface.UiBuilder.Draw += WindowSystem.Draw;
@@ -184,10 +187,38 @@ public sealed class Plugin : IDalamudPlugin
             return;
         }
 
+        if (arg.Equals("lock", StringComparison.OrdinalIgnoreCase))
+        {
+            ToggleLock();
+            return;
+        }
+
         ToggleLyricsUi();
     }
 
     public void ToggleConfigUi() => ConfigWindow.Toggle();
-    public void ToggleLyricsUi() => LyricsWindow.Toggle();
     public void ToggleSyncUi() => SyncEditorWindow.Toggle();
+
+    /// <summary>
+    /// Single source of truth for the overlay's on/off state. The checkbox, the
+    /// <c>/lyrics</c> command, and the window's close button all funnel through here so
+    /// they can never drift apart: <see cref="Configuration.Enabled"/> drives visibility
+    /// and the window's open state mirrors it.
+    /// </summary>
+    public void SetOverlayEnabled(bool enabled)
+    {
+        Configuration.Enabled = enabled;
+        Configuration.Save();
+        LyricsWindow.IsOpen = enabled;
+    }
+
+    // /lyrics is a plain on/off toggle of that single state.
+    public void ToggleLyricsUi() => SetOverlayEnabled(!Configuration.Enabled);
+
+    public void ToggleLock()
+    {
+        Configuration.Locked = !Configuration.Locked;
+        // Make sure the overlay is enabled and open so a lock/unlock is actually observable.
+        SetOverlayEnabled(true);
+    }
 }

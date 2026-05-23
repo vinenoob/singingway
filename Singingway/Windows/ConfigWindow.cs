@@ -7,15 +7,17 @@ namespace Singingway.Windows;
 
 public sealed class ConfigWindow : Window, IDisposable
 {
+    private readonly Plugin plugin;
     private readonly Configuration configuration;
 
     public ConfigWindow(Plugin plugin)
         : base("Singingway Settings###SingingwayConfig")
     {
         Flags = ImGuiWindowFlags.NoCollapse | ImGuiWindowFlags.NoScrollbar | ImGuiWindowFlags.NoScrollWithMouse;
-        Size = new Vector2(340, 150);
+        Size = new Vector2(360, 240);
         SizeCondition = ImGuiCond.FirstUseEver;
 
+        this.plugin = plugin;
         configuration = plugin.Configuration;
     }
 
@@ -32,16 +34,57 @@ public sealed class ConfigWindow : Window, IDisposable
 
     public override void Draw()
     {
-        // Step 1: minimal. The full settings UI (font scale + manual sync offset slider)
-        // lands in step 6.
         var enabled = configuration.Enabled;
         if (ImGui.Checkbox("Enable lyrics overlay", ref enabled))
+            plugin.SetOverlayEnabled(enabled);
+
+        var locked = configuration.Locked;
+        if (ImGui.Checkbox("Lock overlay (click-through, no chrome)", ref locked))
         {
-            configuration.Enabled = enabled;
+            configuration.Locked = locked;
             configuration.Save();
         }
+        HelpMarker("When locked, the overlay has no title bar or background, can't be moved, " +
+                   "and passes mouse clicks to the game. Unlock here (or /lyrics lock) to reposition it.");
 
         ImGui.Spacing();
-        ImGui.TextDisabled("Font scale and the manual sync offset slider arrive in step 6.");
+        ImGui.Separator();
+        ImGui.Spacing();
+
+        // Font scale: how large lyric text renders in the overlay. Clamped to the same
+        // 0.5–4 range the renderer enforces via SetWindowFontScale.
+        var fontScale = configuration.FontScale;
+        if (ImGui.SliderFloat("Font scale", ref fontScale, 0.5f, 4f, "%.2fx"))
+        {
+            configuration.FontScale = Math.Clamp(fontScale, 0.5f, 4f);
+            configuration.Save();
+        }
+        HelpMarker("Size of the lyric text in the overlay. Takes effect immediately.");
+
+        // Manual sync offset: nudges the playhead the renderer reads. Positive values make
+        // lines appear later; negative makes them appear earlier. Drag-only spec is ±2000ms.
+        var offset = configuration.SyncOffsetMs;
+        if (ImGui.SliderInt("Sync offset", ref offset, -2000, 2000, "%d ms"))
+        {
+            configuration.SyncOffsetMs = Math.Clamp(offset, -2000, 2000);
+            configuration.Save();
+        }
+        HelpMarker("Fine-tune timing if lyrics run ahead or behind. Positive = show lines later, " +
+                   "negative = show them earlier. Ctrl+click a slider to type an exact value.");
+
+        ImGui.SameLine();
+        if (ImGui.Button("Reset"))
+        {
+            configuration.SyncOffsetMs = 0;
+            configuration.Save();
+        }
+    }
+
+    private static void HelpMarker(string text)
+    {
+        ImGui.SameLine();
+        ImGui.TextDisabled("(?)");
+        if (ImGui.IsItemHovered())
+            ImGui.SetTooltip(text);
     }
 }

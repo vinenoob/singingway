@@ -11,6 +11,12 @@ public class Configuration : IPluginConfiguration
     /// <summary>Master enable for the lyrics overlay.</summary>
     public bool Enabled { get; set; } = true;
 
+    /// <summary>
+    /// When true the overlay is "locked": no title bar/background, fixed position, and
+    /// click-through (mouse passes to the game). Unlock to reposition or reach controls.
+    /// </summary>
+    public bool Locked { get; set; } = false;
+
     /// <summary>Font scale applied to lyric text in the overlay.</summary>
     public float FontScale { get; set; } = 1.5f;
 
