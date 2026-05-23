@@ -1,0 +1,36 @@
+# ---- .NET build output ----
+bin/
+obj/
+[Dd]ebug/
+[Rr]elease/
+*.binlog
+msbuild*.log
+
+# ---- Dalamud packager output ----
+# DalamudPackager emits these under bin/ (already ignored), but guard anyway.
+*.zip
+
+# ---- IDE / editor ----
+.vs/
+.vscode/
+.idea/
+*.user
+*.suo
+*.userprefs
+
+# ---- OS cruft ----
+Thumbs.db
+ehthumbs.db
+Desktop.ini
+$RECYCLE.BIN/
+.DS_Store
+
+# ---- Notes ----
+# Keep these TRACKED (do not ignore):
+#   packages.lock.json   -> reproducible NuGet restores
+#   Singingway.slnx      -> solution file
+#   Data/example.lrc     -> public-domain template
+#
+# Real song lyrics are copyrighted: author them in the in-game lyrics folder
+# (%AppData%\XIVLauncher\pluginConfigs\Singingway\lyrics), NOT in this repo.
+# That folder is outside the repo, so it is never committed.
