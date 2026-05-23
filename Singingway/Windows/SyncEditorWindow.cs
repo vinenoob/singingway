@@ -2,8 +2,10 @@ using System;
 using System.Collections.Generic;
 using System.Numerics;
 using Dalamud.Bindings.ImGui;
+using Dalamud.Game.ClientState.Keys;
 using Dalamud.Interface.Utility.Raii;
 using Dalamud.Interface.Windowing;
+using Dalamud.Plugin.Services;
 using Singingway.Lyrics;
 
 namespace Singingway.Windows;
@@ -26,6 +28,14 @@ public sealed class SyncEditorWindow : Window, IDisposable
     private int introMs;
     private int loopMs;
     private int tapLatencyMs;
+
+    // While true, the target id tracks the currently playing song. Turned off when the
+    // user types an id by hand or commits to a sync; re-armed each time the tool opens.
+    private bool autoFollowId = true;
+
+    // Space-to-stamp is read from the raw key state (works without ImGui keyboard focus).
+    private bool spaceWasDown;
+    private bool textInputActive;
 
     // Authoring state.
     private string linesBuf = string.Empty;
@@ -50,22 +60,66 @@ public sealed class SyncEditorWindow : Window, IDisposable
         };
 
         this.plugin = plugin;
+
+        // Poll the raw Space key on the framework thread so stamping works regardless of
+        // whether the overlay currently owns ImGui's keyboard focus.
+        Plugin.Framework.Update += OnFrameworkUpdate;
     }
 
-    public void Dispose() { }
+    public void Dispose() => Plugin.Framework.Update -= OnFrameworkUpdate;
+
+    // Re-arm auto-follow each time the tool is opened so it grabs the current song.
+    public override void OnOpen() => autoFollowId = true;
+
+    private void OnFrameworkUpdate(IFramework framework)
+    {
+        // Only act during an open sync session, and never while the user is typing in a
+        // text field (so Space inserts a space instead of stamping).
+        if (!IsOpen || !syncing || textInputActive)
+        {
+            spaceWasDown = false;
+            return;
+        }
+
+        var down = Plugin.KeyState[VirtualKey.SPACE];
+        if (down && !spaceWasDown)
+            Stamp(plugin.Clock.PositionMs); // fire once on the key-down edge
+        spaceWasDown = down;
+
+        // Consume the key so the in-game jump doesn't trigger while authoring.
+        if (down)
+            Plugin.KeyState[VirtualKey.SPACE] = false;
+    }
 
     public override void Draw()
     {
+        // Snapshot for the framework-thread Space handler: don't stamp while typing.
+        textInputActive = ImGui.GetIO().WantTextInput;
+
         var curId = plugin.BgmWatcher.CurrentSongId;
         var pos = plugin.Clock.PositionMs;
 
-        ImGui.TextDisabled($"Playing: id {curId}    playhead {(pos is { } ms ? FormatMs(ms) : "--:--.---")}");
-        ImGui.SameLine();
-        if (ImGui.SmallButton("Use current id") && curId > 0)
+        // Keep the target id pinned to the playing song until the user overrides it or
+        // starts syncing (we don't want it shifting mid-stamp if the BGM changes).
+        if (autoFollowId && !syncing && curId > 0)
             targetBgmId = curId;
 
+        ImGui.TextDisabled($"Playing: id {curId}    playhead {(pos is { } ms ? FormatMs(ms) : "--:--.---")}");
+        ImGui.SameLine();
+        if (ImGui.SmallButton("Use current") && curId > 0)
+        {
+            targetBgmId = curId;
+            autoFollowId = true;
+        }
+
         ImGui.SetNextItemWidth(120);
-        ImGui.InputInt("BGM id", ref targetBgmId);
+        if (ImGui.InputInt("BGM id", ref targetBgmId))
+            autoFollowId = false; // a manual edit stops auto-follow
+        if (autoFollowId && !syncing)
+        {
+            ImGui.SameLine();
+            ImGui.TextDisabled("(following current song)");
+        }
         ImGui.InputText("Title", ref titleBuf, 256);
 
         ImGui.SetNextItemWidth(120);
@@ -106,13 +160,8 @@ public sealed class SyncEditorWindow : Window, IDisposable
 
     private void DrawSyncing(long? pos)
     {
-        // Space stamps when the window is focused and we're not typing in a field.
-        var io = ImGui.GetIO();
-        if (ImGui.IsWindowFocused(ImGuiFocusedFlags.RootAndChildWindows)
-            && !io.WantTextInput
-            && ImGui.IsKeyPressed(ImGuiKey.Space))
-            Stamp(pos);
-
+        // Space-to-stamp is handled on the framework thread (OnFrameworkUpdate) so it works
+        // even when the overlay doesn't hold ImGui keyboard focus.
         ImGui.Text($"Next line: {Math.Min(cursor + 1, takes.Count)} / {takes.Count}");
 
         if (ImGui.Button("Stamp (Space)", new Vector2(150, 30)))
@@ -176,6 +225,7 @@ public sealed class SyncEditorWindow : Window, IDisposable
 
         cursor = 0;
         syncing = true;
+        autoFollowId = false; // lock the target id now that we're stamping against it
         statusMsg = $"Loaded {takes.Count} lines. Restart the song from the beginning, then stamp each line as you hear it.";
     }
 
