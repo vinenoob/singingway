@@ -1,0 +1,24 @@
+# Singingway example lyrics file (public-domain content).
+#
+# This file maps to [bgm:99999] — a placeholder id the game never plays, so it loads
+# (proving the pipeline) but never appears over a real track. Replace it with a real id:
+#   1. Run /lyrics in-game and note the "id N" shown for the song you want.
+#   2. Set [bgm:N] below, OR rename a file to N.lrc (e.g. 38.lrc).
+#   3. Write timed lines as [mm:ss.xx] text, then run /lyrics reload.
+#
+# Loop points keep long tracks in sync after they loop. They are optional; leave
+# loop at 0 for a non-looping track. Exact values can be datamined from the song's
+# .scd audio file. Times accept mm:ss.xx (centiseconds), mm:ss.xxx (ms), or a plain
+# integer of milliseconds.
+
+[ti:Twinkle Twinkle Little Star (example)]
+[bgm:99999]
+[intro:00:00.00]
+[loop:00:16.00]
+
+[00:00.00]Twinkle, twinkle, little star,
+[00:04.00]How I wonder what you are!
+[00:08.00]Up above the world so high,
+[00:12.00]Like a diamond in the sky.
+[00:16.00]Twinkle, twinkle, little star,
+[00:20.00]How I wonder what you are!

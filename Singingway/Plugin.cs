@@ -1,0 +1,193 @@
+using System;
+using System.IO;
+using Dalamud.Game.Command;
+using Dalamud.Interface.Windowing;
+using Dalamud.IoC;
+using Dalamud.Plugin;
+using Dalamud.Plugin.Services;
+using Lumina.Excel.Sheets;
+using Singingway.Bgm;
+using Singingway.Lyrics;
+using Singingway.Sync;
+using Singingway.Windows;
+
+namespace Singingway;
+
+public sealed class Plugin : IDalamudPlugin
+{
+    // Dalamud injects these on construction. Static so the rest of the plugin can reach
+    // them without threading the interface through every constructor.
+    [PluginService] internal static IDalamudPluginInterface PluginInterface { get; private set; } = null!;
+    [PluginService] internal static ICommandManager CommandManager { get; private set; } = null!;
+    [PluginService] internal static IPluginLog Log { get; private set; } = null!;
+    [PluginService] internal static IFramework Framework { get; private set; } = null!;
+    [PluginService] internal static ISigScanner SigScanner { get; private set; } = null!;
+    [PluginService] internal static IDataManager DataManager { get; private set; } = null!;
+
+    private const string CommandName = "/lyrics";
+
+    public Configuration Configuration { get; init; }
+
+    public readonly WindowSystem WindowSystem = new("Singingway");
+    private ConfigWindow ConfigWindow { get; init; }
+    private LyricsWindow LyricsWindow { get; init; }
+    private SyncEditorWindow SyncEditorWindow { get; init; }
+
+    /// <summary>Detects the currently playing BGM. (Step 2)</summary>
+    public BgmWatcher BgmWatcher { get; init; }
+
+    /// <summary>Computes the playhead position within the current song. (Step 3)</summary>
+    public IPlayheadClock Clock { get; } = new AnchoredPlayheadClock();
+
+    /// <summary>User-authored lyrics, indexed by BgmId. (Step 4)</summary>
+    public LyricsRepository Lyrics { get; init; }
+
+    /// <summary>Human-readable summary of the current song, shown in the overlay for now.</summary>
+    public string CurrentSongDisplay { get; private set; } = "No song detected.";
+
+    public Plugin()
+    {
+        Configuration = PluginInterface.GetPluginConfig() as Configuration ?? new Configuration();
+
+        ConfigWindow = new ConfigWindow(this);
+        LyricsWindow = new LyricsWindow(this);
+        SyncEditorWindow = new SyncEditorWindow(this);
+
+        WindowSystem.AddWindow(ConfigWindow);
+        WindowSystem.AddWindow(LyricsWindow);
+        WindowSystem.AddWindow(SyncEditorWindow);
+
+        // Resolve the lyrics directory (user override, else a "lyrics" folder in the plugin
+        // config dir), seed the bundled example on first run, then load.
+        var lyricsDir = Configuration.LyricsDirectory;
+        if (string.IsNullOrWhiteSpace(lyricsDir))
+            lyricsDir = Path.Combine(PluginInterface.GetPluginConfigDirectory(), "lyrics");
+
+        Lyrics = new LyricsRepository(lyricsDir);
+        var examplePath = Path.Combine(PluginInterface.AssemblyLocation.Directory?.FullName!, "example.lrc");
+        Lyrics.SeedExampleIfEmpty(examplePath);
+        Lyrics.Reload();
+
+        BgmWatcher = new BgmWatcher(Framework, SigScanner);
+        BgmWatcher.SongChanged += OnSongChanged;
+
+        CommandManager.AddHandler(CommandName, new CommandInfo(OnCommand)
+        {
+            HelpMessage = "Toggle the lyrics overlay. \"/lyrics config\" settings, \"/lyrics reload\" re-read files, \"/lyrics sync\" author lyrics.",
+        });
+
+        PluginInterface.UiBuilder.Draw += WindowSystem.Draw;
+        PluginInterface.UiBuilder.OpenConfigUi += ToggleConfigUi;
+        PluginInterface.UiBuilder.OpenMainUi += ToggleLyricsUi;
+
+        Log.Information("[Singingway] loaded.");
+    }
+
+    public void Dispose()
+    {
+        // Leaked hooks/handlers crash the game on plugin reload, so tear everything down.
+        PluginInterface.UiBuilder.Draw -= WindowSystem.Draw;
+        PluginInterface.UiBuilder.OpenConfigUi -= ToggleConfigUi;
+        PluginInterface.UiBuilder.OpenMainUi -= ToggleLyricsUi;
+
+        WindowSystem.RemoveAllWindows();
+
+        ConfigWindow.Dispose();
+        LyricsWindow.Dispose();
+        SyncEditorWindow.Dispose();
+
+        BgmWatcher.SongChanged -= OnSongChanged;
+        BgmWatcher.Dispose();
+
+        CommandManager.RemoveHandler(CommandName);
+    }
+
+    private void OnSongChanged(int songId)
+    {
+        if (songId == 0)
+        {
+            Clock.OnSongStopped();
+            CurrentSongDisplay = "No song detected.";
+            Log.Information("[Singingway] BGM stopped (silence).");
+            return;
+        }
+
+        if (Lyrics.TryGet(songId, out var song))
+        {
+            // Anchor with the song's real loop metadata so the playhead folds correctly.
+            Clock.OnSongStarted(songId, song.IntroLenMs, song.LoopLenMs);
+            CurrentSongDisplay = $"id {songId}  —  {song.Title} ({song.Lines.Count} lines)";
+            Log.Information($"[Singingway] Song changed -> id {songId}: lyrics '{song.Title}' " +
+                           $"({song.Lines.Count} lines, intro {song.IntroLenMs}ms, loop {song.LoopLenMs}ms)");
+        }
+        else
+        {
+            Clock.OnSongStarted(songId, 0, 0); // no lyrics: linear elapsed
+            var file = ResolveBgmFile(songId);
+            CurrentSongDisplay = $"id {songId}  —  {file} (no lyrics)";
+            Log.Information($"[Singingway] Song changed -> id {songId} ({file}) — no lyrics file");
+        }
+    }
+
+    // Updates the overlay's summary line for the current song without touching the clock anchor.
+    private void RefreshCurrentDisplay()
+    {
+        var id = BgmWatcher.CurrentSongId;
+        if (id == 0)
+        {
+            CurrentSongDisplay = "No song detected.";
+            return;
+        }
+
+        CurrentSongDisplay = Lyrics.TryGet(id, out var song)
+            ? $"id {id}  —  {song.Title} ({song.Lines.Count} lines)"
+            : $"id {id}  —  {ResolveBgmFile(id)} (no lyrics)";
+    }
+
+    public void ReloadLyrics()
+    {
+        Lyrics.Reload();
+        RefreshCurrentDisplay();
+    }
+
+    // The BGM Excel sheet has no human title — only the .scd file path, which we use as an
+    // identifier when no authored lyrics exist for the track.
+    private static string ResolveBgmFile(int songId)
+    {
+        if (DataManager.GetExcelSheet<BGM>().TryGetRow((uint)songId, out var row))
+        {
+            var file = row.File.ToString();
+            return string.IsNullOrEmpty(file) ? "<no file>" : file;
+        }
+
+        return "<unknown bgm row>";
+    }
+
+    private void OnCommand(string command, string args)
+    {
+        var arg = args.Trim();
+        if (arg.Equals("config", StringComparison.OrdinalIgnoreCase))
+        {
+            ToggleConfigUi();
+            return;
+        }
+
+        if (arg.Equals("reload", StringComparison.OrdinalIgnoreCase))
+        {
+            ReloadLyrics();
+            return;
+        }
+
+        if (arg.Equals("sync", StringComparison.OrdinalIgnoreCase))
+        {
+            ToggleSyncUi();
+            return;
+        }
+
+        ToggleLyricsUi();
+    }
+
+    public void ToggleConfigUi() => ConfigWindow.Toggle();
+    public void ToggleLyricsUi() => LyricsWindow.Toggle();
+    public void ToggleSyncUi() => SyncEditorWindow.Toggle();
+}
