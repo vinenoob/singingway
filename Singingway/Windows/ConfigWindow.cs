@@ -47,6 +47,16 @@ public sealed class ConfigWindow : Window, IDisposable
         HelpMarker("When locked, the overlay has no title bar or background, can't be moved, " +
                    "and passes mouse clicks to the game. Unlock here (or /lyrics lock) to reposition it.");
 
+        var floating = configuration.FloatingOverlay;
+        if (ImGui.Checkbox("Floating karaoke (outlined text, wipe)", ref floating))
+        {
+            configuration.FloatingOverlay = floating;
+            configuration.Save();
+        }
+        HelpMarker("Draws the lyric straight onto the screen instead of in a box: outlined glyphs " +
+                   "centered in the lower third, with a left-to-right highlight sweep across the " +
+                   "active line. Uncheck for the classic scrolling list.");
+
         ImGui.Spacing();
         ImGui.Separator();
         ImGui.Spacing();

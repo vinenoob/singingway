@@ -14,6 +14,14 @@ public sealed class LyricsWindow : Window, IDisposable
     private static readonly Vector4 ActiveColor = new(1f, 0.85f, 0.40f, 1f);
     private static readonly Vector4 UpcomingColor = new(0.72f, 0.72f, 0.72f, 1f);
 
+    // Eight surrounding directions for the floating renderer's text outline (scaled at draw time).
+    private static readonly Vector2[] OutlineOffsets =
+    [
+        new(-1f, -1f), new(0f, -1f), new(1f, -1f),
+        new(-1f,  0f),               new(1f,  0f),
+        new(-1f,  1f), new(0f,  1f), new(1f,  1f),
+    ];
+
     // Lyrics hide during long instrumental stretches: keep a line up for a moment after it's
     // sung, and bring the next one in shortly before it starts. The dead time between (e.g. an
     // outro, or the tail before the track loops back) shows nothing instead of a stale line.
@@ -88,7 +96,12 @@ public sealed class LyricsWindow : Window, IDisposable
             DrawControlBar();
 
         if (HasRenderableKaraoke(out var song, out var positionMs))
-            DrawKaraoke(song, positionMs);
+        {
+            if (plugin.Configuration.FloatingOverlay)
+                DrawFloatingKaraoke(song, positionMs);
+            else
+                DrawKaraoke(song, positionMs);
+        }
         else if (!locked && !CurrentSongHasLyrics())
             DrawStatus(); // no authored lyrics for this track: show detection info + how to add them
 
@@ -148,6 +161,90 @@ public sealed class LyricsWindow : Window, IDisposable
         }
 
         ImGui.SetWindowFontScale(1f);
+    }
+
+    // Free-floating renderer: draws the lyric via the foreground draw list so it sits over the game
+    // with no box — but anchors to the overlay window's rect, so the usual unlock -> drag -> lock
+    // flow repositions it just like the in-window list. Glyphs get a black halo to stay legible
+    // over any scene, and the active line gets a left-to-right karaoke wipe driven by the playhead.
+    private void DrawFloatingKaraoke(SongLyrics song, long positionMs)
+    {
+        var lines = song.Lines;
+        var active = FindActiveLine(lines, positionMs);
+
+        // The active line centers in the window's rect; drag the (unlocked) window to place it.
+        var winPos = ImGui.GetWindowPos();
+        var winSize = ImGui.GetWindowSize();
+        var centerX = winPos.X + (winSize.X * 0.5f);
+        var anchorY = winPos.Y + (winSize.Y * 0.5f);
+
+        var font = ImGui.GetFont();
+        var fontScale = Math.Clamp(plugin.Configuration.FontScale, 0.5f, 4f);
+        var fontSize = ImGui.GetFontSize() * fontScale;
+        var lineHeight = fontSize * 1.4f;
+        var draw = ImGui.GetForegroundDrawList();
+
+        // A few lines of context around the active one so the singer sees what's coming.
+        const int above = 1, below = 2;
+        for (var i = active - above; i <= active + below; i++)
+        {
+            if (i < 0 || i >= lines.Count) continue;
+
+            var text = lines[i].Text.Length > 0 ? lines[i].Text : "♪";
+            var size = ImGui.CalcTextSize(text) * fontScale; // base measure, scaled to our font size
+            var pos = new Vector2(
+                centerX - (size.X * 0.5f),
+                anchorY + ((i - active) * lineHeight) - (size.Y * 0.5f));
+
+            if (i == active)
+            {
+                DrawWipeLine(draw, font, fontSize, pos, size, text, LineProgress(lines, i, positionMs));
+            }
+            else
+            {
+                // Sung lines sit dimmer than upcoming; both fade back so the active line leads.
+                var color = i < active ? SungColor : UpcomingColor;
+                color.W *= 0.7f;
+                DrawOutlinedText(draw, font, fontSize, pos, text, color);
+            }
+        }
+    }
+
+    // The active line drawn twice: the whole line in the "unsung" color, then the highlight color
+    // clipped to [start .. progress] so it sweeps across the line as it's sung.
+    private static void DrawWipeLine(
+        ImDrawListPtr draw, ImFontPtr font, float fontSize, Vector2 pos, Vector2 size, string text, float progress)
+    {
+        DrawOutlinedText(draw, font, fontSize, pos, text, UpcomingColor);
+
+        var clipMin = new Vector2(pos.X - fontSize, pos.Y - fontSize);
+        var clipMax = new Vector2(pos.X + (size.X * Math.Clamp(progress, 0f, 1f)), pos.Y + size.Y + fontSize);
+        draw.PushClipRect(clipMin, clipMax, true);
+        draw.AddText(font, fontSize, pos, ImGui.ColorConvertFloat4ToU32(ActiveColor), text);
+        draw.PopClipRect();
+    }
+
+    // Text with a black halo: stamped in black around eight directions, then the fill on top.
+    // Keeps lyrics readable over bright water or a dark dungeon with no background panel.
+    private static void DrawOutlinedText(
+        ImDrawListPtr draw, ImFontPtr font, float fontSize, Vector2 pos, string text, Vector4 color)
+    {
+        var thickness = MathF.Max(1f, fontSize / 22f);
+        var outline = ImGui.ColorConvertFloat4ToU32(new Vector4(0f, 0f, 0f, color.W));
+        foreach (var offset in OutlineOffsets)
+            draw.AddText(font, fontSize, pos + (offset * thickness), outline, text);
+
+        draw.AddText(font, fontSize, pos, ImGui.ColorConvertFloat4ToU32(color), text);
+    }
+
+    // How far through the active line the playhead is (0..1), driving the wipe. The last line has
+    // no following timestamp, so assume a few seconds.
+    private static float LineProgress(IReadOnlyList<LyricLine> lines, int i, long positionMs)
+    {
+        long start = lines[i].TimeMs;
+        var end = i + 1 < lines.Count ? lines[i + 1].TimeMs : start + 4000;
+        if (end <= start) return 1f;
+        return (float)Math.Clamp((positionMs - start) / (double)(end - start), 0d, 1d);
     }
 
     private static void DrawCenteredLine(string text, Vector4 color)

@@ -17,6 +17,13 @@ public class Configuration : IPluginConfiguration
     /// </summary>
     public bool Locked { get; set; } = false;
 
+    /// <summary>
+    /// When true the lyrics are drawn straight onto the game viewport (foreground draw list):
+    /// no window or box, outlined glyphs for readability, and a left-to-right karaoke wipe on
+    /// the active line. When false the classic in-window scrolling list is used.
+    /// </summary>
+    public bool FloatingOverlay { get; set; } = false;
+
     /// <summary>Font scale applied to lyric text in the overlay.</summary>
     public float FontScale { get; set; } = 1.5f;
 
