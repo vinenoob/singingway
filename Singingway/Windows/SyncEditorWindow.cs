@@ -33,6 +33,10 @@ public sealed class SyncEditorWindow : Window, IDisposable
     // user types an id by hand or commits to a sync; re-armed each time the tool opens.
     private bool autoFollowId = true;
 
+    // The id we last auto-filled the Title for, so we prefill the in-game song name once per
+    // song change while following — without overwriting the user's edits every frame.
+    private int lastTitledId = -1;
+
     // Space-to-stamp is read from the raw key state (works without ImGui keyboard focus).
     private bool spaceWasDown;
     private bool textInputActive;
@@ -69,7 +73,11 @@ public sealed class SyncEditorWindow : Window, IDisposable
     public void Dispose() => Plugin.Framework.Update -= OnFrameworkUpdate;
 
     // Re-arm auto-follow each time the tool is opened so it grabs the current song.
-    public override void OnOpen() => autoFollowId = true;
+    public override void OnOpen()
+    {
+        autoFollowId = true;
+        lastTitledId = -1; // and refill the title from the current song's in-game name
+    }
 
     private void OnFrameworkUpdate(IFramework framework)
     {
@@ -102,7 +110,19 @@ public sealed class SyncEditorWindow : Window, IDisposable
         // Keep the target id pinned to the playing song until the user overrides it or
         // starts syncing (we don't want it shifting mid-stamp if the BGM changes).
         if (autoFollowId && !syncing && curId > 0)
+        {
             targetBgmId = curId;
+
+            // Prefill the Title with the in-game name once per song change. The user can edit
+            // it freely afterward; it only refills when the followed song actually changes.
+            if (curId != lastTitledId)
+            {
+                var name = plugin.ResolveBgmTitle((uint)curId);
+                if (!string.IsNullOrEmpty(name))
+                    titleBuf = name;
+                lastTitledId = curId;
+            }
+        }
 
         ImGui.TextDisabled($"Playing: id {curId}    playhead {(pos is { } ms ? FormatMs(ms) : "--:--.---")}");
         ImGui.SameLine();
@@ -110,6 +130,7 @@ public sealed class SyncEditorWindow : Window, IDisposable
         {
             targetBgmId = curId;
             autoFollowId = true;
+            lastTitledId = -1; // re-arm the title prefill for this song
         }
 
         // Compare the value across the widget rather than trusting InputInt's return: it

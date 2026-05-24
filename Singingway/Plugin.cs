@@ -43,6 +43,9 @@ public sealed class Plugin : IDalamudPlugin
     /// <summary>User-authored lyrics, indexed by BgmId. (Step 4)</summary>
     public LyricsRepository Lyrics { get; init; }
 
+    /// <summary>Resolves human-readable song names from built-in game data.</summary>
+    private BgmTitleResolver Titles { get; init; }
+
     /// <summary>Human-readable summary of the current song, shown in the overlay for now.</summary>
     public string CurrentSongDisplay { get; private set; } = "No song detected.";
 
@@ -71,6 +74,9 @@ public sealed class Plugin : IDalamudPlugin
         var examplePath = Path.Combine(PluginInterface.AssemblyLocation.Directory?.FullName!, "example.lrc");
         Lyrics.SeedExampleIfEmpty(examplePath);
         Lyrics.Reload();
+
+        var bgmNamesPath = Path.Combine(PluginInterface.AssemblyLocation.Directory?.FullName!, "xiv_bgm_en.csv");
+        Titles = new BgmTitleResolver(DataManager, bgmNamesPath);
 
         BgmWatcher = new BgmWatcher(Framework, SigScanner);
         BgmWatcher.SongChanged += OnSongChanged;
@@ -127,9 +133,9 @@ public sealed class Plugin : IDalamudPlugin
         else
         {
             Clock.OnSongStarted(songId, 0, 0); // no lyrics: linear elapsed
-            var file = ResolveBgmFile(songId);
-            CurrentSongDisplay = $"id {songId}  —  {file} (no lyrics)";
-            Log.Information($"[Singingway] Song changed -> id {songId} ({file}) — no lyrics file");
+            var name = ResolveBgmName(songId);
+            CurrentSongDisplay = $"id {songId}  —  {name} (no lyrics)";
+            Log.Information($"[Singingway] Song changed -> id {songId} ({name}) — no lyrics file");
         }
     }
 
@@ -145,7 +151,7 @@ public sealed class Plugin : IDalamudPlugin
 
         CurrentSongDisplay = Lyrics.TryGet(id, out var song)
             ? $"id {id}  —  {song.Title} ({song.Lines.Count} lines)"
-            : $"id {id}  —  {ResolveBgmFile(id)} (no lyrics)";
+            : $"id {id}  —  {ResolveBgmName(id)} (no lyrics)";
     }
 
     public void ReloadLyrics()
@@ -166,6 +172,13 @@ public sealed class Plugin : IDalamudPlugin
 
         return "<unknown bgm row>";
     }
+
+    /// <summary>The known song name for a track, or null if it isn't named in any source.</summary>
+    public string? ResolveBgmTitle(uint songId) => Titles.Resolve(songId);
+
+    // Best display name for a track with no authored lyrics: the known song name if there is
+    // one, otherwise the raw .scd file path.
+    private string ResolveBgmName(int songId) => Titles.Resolve((uint)songId) ?? ResolveBgmFile(songId);
 
     private void OnCommand(string command, string args)
     {

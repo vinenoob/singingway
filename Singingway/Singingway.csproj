@@ -13,5 +13,10 @@
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
       <Visible>false</Visible>
     </Content>
+    <!-- Community-maintained BGM id -> song name table (English). Source: perchbirdd/OrchestrionPlugin. -->
+    <Content Include="..\Data\xiv_bgm_en.csv">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <Visible>false</Visible>
+    </Content>
   </ItemGroup>
 </Project>
