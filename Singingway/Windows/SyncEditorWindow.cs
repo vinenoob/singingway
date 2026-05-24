@@ -112,9 +112,14 @@ public sealed class SyncEditorWindow : Window, IDisposable
             autoFollowId = true;
         }
 
+        // Compare the value across the widget rather than trusting InputInt's return: it
+        // also reports "edited" when we change targetBgmId externally (the auto-follow
+        // above), which would otherwise switch following off the moment it kicks in.
         ImGui.SetNextItemWidth(120);
-        if (ImGui.InputInt("BGM id", ref targetBgmId))
-            autoFollowId = false; // a manual edit stops auto-follow
+        var idBefore = targetBgmId;
+        ImGui.InputInt("BGM id", ref targetBgmId);
+        if (targetBgmId != idBefore)
+            autoFollowId = false; // a genuine manual edit stops auto-follow
         if (autoFollowId && !syncing)
         {
             ImGui.SameLine();
