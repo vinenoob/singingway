@@ -200,10 +200,25 @@ public sealed class Plugin : IDalamudPlugin
         if (song.LoopLenMs > 0)
             return (song.IntroLenMs, song.LoopLenMs, "authored");
 
-        if (BgmDb.TryGetScdLoop((uint)songId, out var scdIntro, out var scdLoop))
-            return (scdIntro, scdLoop, "scd");
+        // lines are sorted ascending
+        var firstLineMs = song.Lines.Count > 0 ? song.Lines[0].TimeMs : 0;
+        var lastLineMs = song.Lines.Count > 0 ? song.Lines[^1].TimeMs : 0;
 
-        var firstLineMs = song.Lines.Count > 0 ? song.Lines[0].TimeMs : 0; // lines are sorted ascending
+        if (BgmDb.TryGetScdLoop((uint)songId, out var scdIntro, out var scdLoop))
+        {
+            // The .scd gives the loop LENGTH reliably, but its absolute start can read late
+            // (bgm 683 "What Angel Wakes Me": start resolves to ~40s when the vocal loop really
+            // begins ~27.5s). When the first sung line sits before the reported loop start yet
+            // the whole lyric block still fits inside one loop iteration, the window is merely
+            // shifted late — pull it back to the first line (keeping the length) so the opening
+            // verse replays in sync each loop instead of being skipped, and the playhead wraps
+            // when the music actually does rather than grinding through a phantom outro.
+            if (firstLineMs > 0 && scdIntro > firstLineMs && lastLineMs < firstLineMs + scdLoop)
+                return (firstLineMs, scdLoop, "scd+shift");
+
+            return (scdIntro, scdLoop, "scd");
+        }
+
         var introMs = song.IntroLenMs > 0 ? song.IntroLenMs : firstLineMs;
         var durationMs = BgmDb.DurationMs((uint)songId);
         var loopMs = durationMs > introMs ? durationMs - introMs : 0; // unknown duration -> linear, no fold
