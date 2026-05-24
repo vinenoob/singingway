@@ -37,8 +37,21 @@ public sealed class LyricsWindow : Window, IDisposable
 
     public void Dispose() { }
 
-    // Master switch: when the overlay is disabled in settings, skip drawing entirely.
-    public override bool DrawConditions() => plugin.Configuration.Enabled;
+    // Master switch + graceful hide. Disabled => never draw. Unlocked => always draw so the
+    // control bar stays reachable. Locked => only draw when there's karaoke to show, so the
+    // overlay vanishes (no Begin at all) when nothing is playing.
+    public override bool DrawConditions()
+    {
+        if (!plugin.Configuration.Enabled) return false;
+        if (!plugin.Configuration.Locked) return true;
+        return HasKaraokeContent();
+    }
+
+    // Mirrors the karaoke gate in Draw(): a song with lyrics AND a live playhead.
+    private bool HasKaraokeContent()
+        => plugin.Lyrics.TryGet(plugin.BgmWatcher.CurrentSongId, out var song)
+           && song.Lines.Count > 0
+           && plugin.Clock.PositionMs is not null;
 
     // Closing the window via its title-bar X is the same as disabling the overlay, so the
     // checkbox and the command stay in sync. Guarded so the programmatic close that
