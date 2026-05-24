@@ -43,8 +43,8 @@ public sealed class Plugin : IDalamudPlugin
     /// <summary>User-authored lyrics, indexed by BgmId. (Step 4)</summary>
     public LyricsRepository Lyrics { get; init; }
 
-    /// <summary>Resolves human-readable song names from built-in game data.</summary>
-    private BgmTitleResolver Titles { get; init; }
+    /// <summary>Per-track song names and durations from bundled tables + game data.</summary>
+    private BgmDatabase BgmDb { get; init; }
 
     /// <summary>Human-readable summary of the current song, shown in the overlay for now.</summary>
     public string CurrentSongDisplay { get; private set; } = "No song detected.";
@@ -75,8 +75,11 @@ public sealed class Plugin : IDalamudPlugin
         Lyrics.SeedExampleIfEmpty(examplePath);
         Lyrics.Reload();
 
-        var bgmNamesPath = Path.Combine(PluginInterface.AssemblyLocation.Directory?.FullName!, "xiv_bgm_en.csv");
-        Titles = new BgmTitleResolver(DataManager, bgmNamesPath);
+        var dataDir = PluginInterface.AssemblyLocation.Directory?.FullName!;
+        BgmDb = new BgmDatabase(
+            DataManager,
+            Path.Combine(dataDir, "xiv_bgm_en.csv"),
+            Path.Combine(dataDir, "xiv_bgm_metadata.csv"));
 
         BgmWatcher = new BgmWatcher(Framework, SigScanner);
         BgmWatcher.SongChanged += OnSongChanged;
@@ -124,11 +127,11 @@ public sealed class Plugin : IDalamudPlugin
 
         if (Lyrics.TryGet(songId, out var song))
         {
-            // Anchor with the song's real loop metadata so the playhead folds correctly.
-            Clock.OnSongStarted(songId, song.IntroLenMs, song.LoopLenMs);
+            var (introMs, loopMs, loopSrc) = ResolveLoop(songId, song);
+            Clock.OnSongStarted(songId, introMs, loopMs);
             CurrentSongDisplay = $"id {songId}  —  {DisplayTitle(song)} ({song.Lines.Count} lines)";
             Log.Information($"[Singingway] Song changed -> id {songId}: lyrics '{song.Title}' " +
-                           $"({song.Lines.Count} lines, intro {song.IntroLenMs}ms, loop {song.LoopLenMs}ms)");
+                           $"({song.Lines.Count} lines, intro {introMs}ms, loop {loopMs}ms, src {loopSrc})");
         }
         else
         {
@@ -174,7 +177,7 @@ public sealed class Plugin : IDalamudPlugin
     }
 
     /// <summary>The known song name for a track, or null if it isn't named in any source.</summary>
-    public string? ResolveBgmTitle(uint songId) => Titles.Resolve(songId);
+    public string? ResolveBgmTitle(uint songId) => BgmDb.Resolve(songId);
 
     /// <summary>
     /// Best display title for a track that has lyrics: an explicit [ti:] the author set wins;
@@ -185,7 +188,27 @@ public sealed class Plugin : IDalamudPlugin
 
     // Best display name for a track with no authored lyrics: the known song name if there is
     // one, otherwise the raw .scd file path.
-    private string ResolveBgmName(int songId) => Titles.Resolve((uint)songId) ?? ResolveBgmFile(songId);
+    private string ResolveBgmName(int songId) => BgmDb.Resolve((uint)songId) ?? ResolveBgmFile(songId);
+
+    // Resolves the loop window the playhead folds against, best source first:
+    //   1. authored  — the .lrc's explicit [intro]/[loop]
+    //   2. scd       — the track's real .scd loop markers (exact)
+    //   3. duration  — heuristic: lead-in to the first lyric is the intro, the rest loops
+    // src is returned only for logging.
+    private (int introMs, int loopMs, string src) ResolveLoop(int songId, Lyrics.SongLyrics song)
+    {
+        if (song.LoopLenMs > 0)
+            return (song.IntroLenMs, song.LoopLenMs, "authored");
+
+        if (BgmDb.TryGetScdLoop((uint)songId, out var scdIntro, out var scdLoop))
+            return (scdIntro, scdLoop, "scd");
+
+        var firstLineMs = song.Lines.Count > 0 ? song.Lines[0].TimeMs : 0; // lines are sorted ascending
+        var introMs = song.IntroLenMs > 0 ? song.IntroLenMs : firstLineMs;
+        var durationMs = BgmDb.DurationMs((uint)songId);
+        var loopMs = durationMs > introMs ? durationMs - introMs : 0; // unknown duration -> linear, no fold
+        return (introMs, loopMs, "duration");
+    }
 
     private void OnCommand(string command, string args)
     {

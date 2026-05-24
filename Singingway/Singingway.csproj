@@ -2,7 +2,7 @@
 <Project Sdk="Dalamud.NET.Sdk/15.0.0">
   <PropertyGroup>
     <Version>0.0.0.1</Version>
-    <Authors>vinen</Authors>
+    <Authors>Vin Noob</Authors>
     <Description>Karaoke-style time-synced lyrics overlay for the currently playing FFXIV BGM.</Description>
     <IsPackable>false</IsPackable>
   </PropertyGroup>
@@ -15,6 +15,11 @@
     </Content>
     <!-- Community-maintained BGM id -> song name table (English). Source: perchbirdd/OrchestrionPlugin. -->
     <Content Include="..\Data\xiv_bgm_en.csv">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <Visible>false</Visible>
+    </Content>
+    <!-- BGM id -> total track length (seconds). Source: perchbirdd/OrchestrionPlugin. -->
+    <Content Include="..\Data\xiv_bgm_metadata.csv">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
       <Visible>false</Visible>
     </Content>

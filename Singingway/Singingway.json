@@ -1,5 +1,5 @@
 {
-  "Author": "vinen",
+  "Author": "Vin Noob",
   "Name": "Singingway",
   "Punchline": "Karaoke-style synced lyrics for the currently playing BGM.",
   "Description": "Detects the song currently playing in-game and shows its lyrics in a scrolling, karaoke-style overlay. Toggle with /lyrics; open settings with /lyrics config.",
