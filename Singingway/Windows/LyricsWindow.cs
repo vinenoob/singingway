@@ -14,6 +14,12 @@ public sealed class LyricsWindow : Window, IDisposable
     private static readonly Vector4 ActiveColor = new(1f, 0.85f, 0.40f, 1f);
     private static readonly Vector4 UpcomingColor = new(0.72f, 0.72f, 0.72f, 1f);
 
+    // Lyrics hide during long instrumental stretches: keep a line up for a moment after it's
+    // sung, and bring the next one in shortly before it starts. The dead time between (e.g. an
+    // outro, or the tail before the track loops back) shows nothing instead of a stale line.
+    private const long LingerMs = 8000;     // keep the last-sung line visible this long after it
+    private const long ShowAheadMs = 10000; // and surface the next line this long before it starts
+
     // Locked = a clean, click-through karaoke overlay: no chrome, no background, fixed.
     private const ImGuiWindowFlags LockedFlags =
         ImGuiWindowFlags.NoTitleBar | ImGuiWindowFlags.NoResize | ImGuiWindowFlags.NoMove |
@@ -38,20 +44,28 @@ public sealed class LyricsWindow : Window, IDisposable
     public void Dispose() { }
 
     // Master switch + graceful hide. Disabled => never draw. Unlocked => always draw so the
-    // control bar stays reachable. Locked => only draw when there's karaoke to show, so the
-    // overlay vanishes (no Begin at all) when nothing is playing.
+    // control bar stays reachable. Locked => only draw when there's a lyric to show right now,
+    // so the overlay vanishes (no Begin at all) when nothing is playing or during long gaps.
     public override bool DrawConditions()
     {
         if (!plugin.Configuration.Enabled) return false;
         if (!plugin.Configuration.Locked) return true;
-        return HasKaraokeContent();
+        return HasRenderableKaraoke(out _, out _);
     }
 
-    // Mirrors the karaoke gate in Draw(): a song with lyrics AND a live playhead.
-    private bool HasKaraokeContent()
-        => plugin.Lyrics.TryGet(plugin.BgmWatcher.CurrentSongId, out var song)
-           && song.Lines.Count > 0
-           && plugin.Clock.PositionMs is not null;
+    // A song with lyrics, a live playhead, AND a lyric worth showing at this moment (not in a
+    // long instrumental gap). Outputs the song and the offset-adjusted position for the caller.
+    private bool HasRenderableKaraoke(out SongLyrics song, out long positionMs)
+    {
+        positionMs = 0;
+        if (!plugin.Lyrics.TryGet(plugin.BgmWatcher.CurrentSongId, out song) || song.Lines.Count == 0)
+            return false;
+        if (plugin.Clock.PositionMs is not { } pos)
+            return false;
+
+        positionMs = pos + plugin.Configuration.SyncOffsetMs;
+        return ShouldShowLyrics(song, positionMs);
+    }
 
     // Closing the window via its title-bar X is the same as disabling the overlay, so the
     // checkbox and the command stay in sync. Guarded so the programmatic close that
@@ -68,21 +82,21 @@ public sealed class LyricsWindow : Window, IDisposable
     public override void Draw()
     {
         var locked = plugin.Configuration.Locked;
-        var songId = plugin.BgmWatcher.CurrentSongId;
-        var hasLyrics = plugin.Lyrics.TryGet(songId, out var song) && song.Lines.Count > 0;
-        var karaoke = hasLyrics && plugin.Clock.PositionMs is { } rawPos;
 
         // Unlocked: show a small control bar so the overlay can be positioned and managed.
         if (!locked)
             DrawControlBar();
 
-        if (karaoke)
-            DrawKaraoke(song, plugin.Clock.PositionMs!.Value + plugin.Configuration.SyncOffsetMs);
-        else if (!locked)
-            DrawStatus();
+        if (HasRenderableKaraoke(out var song, out var positionMs))
+            DrawKaraoke(song, positionMs);
+        else if (!locked && !CurrentSongHasLyrics())
+            DrawStatus(); // no authored lyrics for this track: show detection info + how to add them
 
-        // When locked with nothing to show, the window draws nothing (no chrome/background).
+        // Otherwise (locked, or unlocked mid-gap) the lyric area is intentionally blank.
     }
+
+    private bool CurrentSongHasLyrics()
+        => plugin.Lyrics.TryGet(plugin.BgmWatcher.CurrentSongId, out var song) && song.Lines.Count > 0;
 
     private void DrawControlBar()
     {
@@ -176,6 +190,29 @@ public sealed class LyricsWindow : Window, IDisposable
         }
 
         return result;
+    }
+
+    /// <summary>
+    /// Whether a lyric is worth showing at <paramref name="positionMs"/>: true if a line was sung
+    /// recently (within <see cref="LingerMs"/>) or the next line this pass starts soon (within
+    /// <see cref="ShowAheadMs"/>). Past the last line there is nothing more to show until the
+    /// track loops, so we hide and let the wrap (which resets the position) bring lyrics back.
+    /// </summary>
+    private bool ShouldShowLyrics(SongLyrics song, long positionMs)
+    {
+        var lines = song.Lines;
+        var active = FindActiveLine(lines, positionMs);
+
+        // Keep the current line up briefly after it's sung.
+        if (active >= 0 && positionMs - lines[active].TimeMs <= LingerMs)
+            return true;
+
+        // Surface the next line as it approaches — but only a real next line in this pass.
+        // (active == -1, i.e. before the first line / just after a loop wrap, is handled here too.)
+        if (active < lines.Count - 1)
+            return lines[active + 1].TimeMs - positionMs <= ShowAheadMs;
+
+        return false; // past the last line: hide until the loop brings lyrics back
     }
 
     private void DrawStatus()
