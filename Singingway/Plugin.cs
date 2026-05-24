@@ -126,7 +126,7 @@ public sealed class Plugin : IDalamudPlugin
         {
             // Anchor with the song's real loop metadata so the playhead folds correctly.
             Clock.OnSongStarted(songId, song.IntroLenMs, song.LoopLenMs);
-            CurrentSongDisplay = $"id {songId}  —  {song.Title} ({song.Lines.Count} lines)";
+            CurrentSongDisplay = $"id {songId}  —  {DisplayTitle(song)} ({song.Lines.Count} lines)";
             Log.Information($"[Singingway] Song changed -> id {songId}: lyrics '{song.Title}' " +
                            $"({song.Lines.Count} lines, intro {song.IntroLenMs}ms, loop {song.LoopLenMs}ms)");
         }
@@ -150,7 +150,7 @@ public sealed class Plugin : IDalamudPlugin
         }
 
         CurrentSongDisplay = Lyrics.TryGet(id, out var song)
-            ? $"id {id}  —  {song.Title} ({song.Lines.Count} lines)"
+            ? $"id {id}  —  {DisplayTitle(song)} ({song.Lines.Count} lines)"
             : $"id {id}  —  {ResolveBgmName(id)} (no lyrics)";
     }
 
@@ -175,6 +175,13 @@ public sealed class Plugin : IDalamudPlugin
 
     /// <summary>The known song name for a track, or null if it isn't named in any source.</summary>
     public string? ResolveBgmTitle(uint songId) => Titles.Resolve(songId);
+
+    /// <summary>
+    /// Best display title for a track that has lyrics: an explicit [ti:] the author set wins;
+    /// otherwise the known song name; otherwise the bare id. The lyrics file name is never shown.
+    /// </summary>
+    public string DisplayTitle(Lyrics.SongLyrics song)
+        => song.Title.Length > 0 ? song.Title : ResolveBgmTitle(song.BgmId) ?? $"BGM {song.BgmId}";
 
     // Best display name for a track with no authored lyrics: the known song name if there is
     // one, otherwise the raw .scd file path.

@@ -105,12 +105,9 @@ public sealed class LyricsWindow : Window, IDisposable
 
     private void DrawKaraoke(SongLyrics song, long positionMs)
     {
-        // Header: title + playhead time. Prefer the authored [ti:] title; fall back to the
-        // in-game orchestrion name, then to the bare id.
-        var title = song.Title.Length > 0
-            ? song.Title
-            : plugin.ResolveBgmTitle(song.BgmId) ?? $"BGM {song.BgmId}";
-        ImGui.TextColored(UpcomingColor, title);
+        // Header: title + playhead time. Explicit [ti:] wins, else the known song name,
+        // else the bare id — never the lyrics file's name.
+        ImGui.TextColored(UpcomingColor, plugin.DisplayTitle(song));
         var clock = FormatMs(positionMs);
         ImGui.SameLine(ImGui.GetContentRegionAvail().X - ImGui.CalcTextSize(clock).X);
         ImGui.TextDisabled(clock);

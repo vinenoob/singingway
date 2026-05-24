@@ -58,7 +58,9 @@ public sealed class LyricsRepository
             var content = File.ReadAllText(path);
             var fileStem = Path.GetFileNameWithoutExtension(path);
             uint.TryParse(fileStem, out var fileNameId); // numeric filename is a fallback id
-            var song = LrcParser.Parse(content, fileNameId, fileStem);
+            // No title fallback: a file without [ti:] gets an empty Title so the display can
+            // fall back to the real song name rather than showing the lyrics file's name.
+            var song = LrcParser.Parse(content, fileNameId);
 
             if (song.BgmId == 0)
             {
